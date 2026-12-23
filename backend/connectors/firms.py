@@ -14,6 +14,30 @@ from backend.connectors.base import (
     severity_label_from_score,
 )
 
+# VIIRS reports confidence as a category, not a percentage. FIRMS uses either
+# the full word or its first letter, depending on the feed.
+CONFIDENCE_SCORES = {
+    "l": 0.3,
+    "low": 0.3,
+    "n": 0.6,
+    "nominal": 0.6,
+    "h": 0.8,
+    "high": 0.8,
+}
+
+
+def severity_from_confidence(value: str | None) -> float:
+    text = (value or "").strip().lower()
+
+    if text in CONFIDENCE_SCORES:
+        return CONFIDENCE_SCORES[text]
+
+    # MODIS reports confidence as a percentage from 0 to 100.
+    try:
+        return clamp01(float(text) / 100.0)
+    except ValueError:
+        return 0.0
+
 
 class NASAFIRMSConnector(Connector):
     key = "nasa_firms"
@@ -34,8 +58,19 @@ class NASAFIRMSConnector(Connector):
             f"{self.url}/{map_key}/VIIRS_NOAA20_NRT/world/1"
         )
 
-        response = httpx.get(endpoint, timeout=60.0)
-        response.raise_for_status()
+        # The key is part of the URL, and httpx puts the URL in its error
+        # messages. Raise our own errors so the key never reaches API callers.
+        try:
+            response = httpx.get(endpoint, timeout=60.0)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            raise RuntimeError(
+                f"NASA FIRMS returned HTTP {error.response.status_code}"
+            ) from None
+        except httpx.HTTPError as error:
+            raise RuntimeError(
+                f"NASA FIRMS request failed: {type(error).__name__}"
+            ) from None
 
         reader = csv.DictReader(io.StringIO(response.text))
         observations = []
@@ -66,12 +101,7 @@ class NASAFIRMSConnector(Connector):
                 except (ValueError, IndexError):
                     observed_at = None
 
-            try:
-                confidence = float(row.get("confidence") or 0)
-            except ValueError:
-                confidence = 0.0
-
-            severity = clamp01(confidence / 100.0)
+            severity = severity_from_confidence(row.get("confidence"))
 
             external_id = (
                 f"{row.get('satellite', 'unknown')}-"
