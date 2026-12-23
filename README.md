@@ -36,6 +36,8 @@ An open, multi-source disaster intelligence platform. NEXUS collects live hazard
 
 ## Run locally
 
+Use Python 3.13. The pinned `pydantic` version has no prebuilt package for Python 3.15, so the install can stall there.
+
 Backend, from the project root:
 
 ```bash
